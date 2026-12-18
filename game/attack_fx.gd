@@ -111,7 +111,7 @@ func impact(parent: Node3D, id: String, tint: Color):
 		if blast:
 			part(parent,"orb",Color("51434a") if i%2 else EMBER,Vector3.ONE*13,outward*distance*0.8)
 
-func launch(id: String, start: Vector3, finish: Vector3, duration: float, fire: bool):
+func launch(id: String, start: Vector3, finish: Vector3, duration: float, fire: bool, blast_radius := 0):
 	var shot := Node3D.new()
 	add_child(shot)
 	var bolt := Node3D.new()
@@ -122,6 +122,8 @@ func launch(id: String, start: Vector3, finish: Vector3, duration: float, fire: 
 	burst.position = finish
 	burst.visible = false
 	impact(burst,id,tint)
+	if blast_radius > 0:
+		part(burst,"ring",tint,Vector3(blast_radius*2,14,blast_radius*2),Vector3.DOWN*12)
 	var tween := shot.create_tween()
 	if id == "storm":
 		lightning(bolt,start,finish,tint)

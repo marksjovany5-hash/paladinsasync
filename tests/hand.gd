@@ -44,6 +44,7 @@ func check_drag(main):
 	move(hud,tower)
 	mouse(hud,tower,false)
 	assert(game.hand==["axes","haste"] and game.boards[0][1].level==1)
+	assert(hud.upgrade_levels("watch")==[2] and hud.perk_text("watch",2).contains("16"))
 	mouse(hud,offer,true)
 	move(hud,barracks)
 	mouse(hud,barracks,false)
@@ -53,6 +54,7 @@ func check_drag(main):
 	assert(game.shop[0]=="watch" and game.gold==5)
 	mouse(hud,tower,false)
 	assert(game.boards[0][1].level==2 and game.shop[0]=="" and game.gold==3 and game.hand.size()==2)
+	assert(hud.upgrade_levels("watch").is_empty())
 	mouse(hud,hud.hand_pose(1,2,0).origin,true)
 	mouse(hud,tower,false)
 	assert(game.hand==["axes"] and game.boards[0][1].haste==1)
@@ -67,7 +69,7 @@ func check_drag(main):
 	var recruits: Vector2 = hud.offer_rect(3).get_center()
 	mouse(hud,recruits,true)
 	mouse(hud,recruits+Vector2(2,2),false)
-	assert(game.gold==1 and game.hand==["recruits"] and game.selected==0)
+	assert(game.gold==0 and game.hand==["recruits"] and game.selected==0)
 	mouse(hud,hud.offer_rect(1).get_center(),true)
 	assert(hud.pressed_index==-1)
 	print("OK: 5:7 cards, hand drag, shop drag, click, cancel, upgrades and invalid drops")
@@ -75,7 +77,7 @@ func check_drag(main):
 func run():
 	var main = Main.instantiate()
 	root.add_child(main)
-	main.handle("play",-1)
+	main.handle("duel",-1)
 	var game = main.game
 	var hud = main.hud
 	game.hand = ["watch","axes","steel","haste","band","swords","ballista","fire","axes","knights","watch"]

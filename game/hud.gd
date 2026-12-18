@@ -13,6 +13,10 @@ const PAPER := Color("fff1d2")
 const BROWN := Color("493528")
 const CYAN := Color("6fe6ff")
 const GOLD := Color("ffd586")
+const CRIT_TEXT := Color("ffce75")
+const CRIT_BG := Color("742b1c")
+const UPGRADE := Color("9cf5ab")
+const UPGRADE_BG := Color("194534")
 const WHITE := Color("f7edd9")
 const MUTED := Color("e4dac6")
 const INK := Color("243034")
@@ -82,10 +86,19 @@ func advance(delta):
 
 func effect(event):
 	if event.has("hit"):
-		effects.append({"pos": field.castle_point(event.side) + (Vector2(88,-35) if event.has("attrition") else Vector2(0,-58)),
+		effects.append({"pos": field.castle_point(event.side) + Vector2(0,-58),
 			"damage": event.hit, "age": 0.0, "life": 0.65})
 	else:
 		field.shoot(event,game)
+		if event.has("critical"):
+			effects.append({"pos":field.camera.unproject_position(event.end),"critical":true,"age":-event.flight,"life":0.65})
+		if event.has("bounty") and event.side == 0:
+			effects.append({"pos":field.camera.unproject_position(event.end),"bounty":event.bounty,"age":-event.flight,"life":0.75})
+
+func critical_label(pos: Vector2, age: float):
+	var at := pos - Vector2(0,72 + age*60)
+	frame(Rect2(at-Vector2(48,15),Vector2(96,30)),CRIT_BG,CRIT_TEXT,6,2)
+	label("КРИТ ×2",at.x-45,at.y,90,21,CRIT_TEXT,true)
 
 func cancel_drag():
 	pressed_index = -1
@@ -111,10 +124,15 @@ func finish_press():
 		action.emit("buy" if from_shop else "select",index)
 		return
 	# Recheck at release, including fast motion between rendered frames.
+	var slot := drop_target()
+	if slot >= 0:
+		card_dropped.emit(slot,index,from_shop)
+
+func drop_target() -> int:
 	for slot in Rules.SLOT_COUNT:
 		if slot_rect(slot).has_point(pointer):
-			card_dropped.emit(slot,index,from_shop)
-			return
+			return slot
+	return -1
 
 func _gui_input(event):
 	if event is InputEventMouseMotion:
@@ -174,7 +192,11 @@ func label(value: String, x: float, y: float, width: float, pixels := 18, color 
 	var face: Font = title if fancy else font
 	var text_width := face.get_string_size(value,HORIZONTAL_ALIGNMENT_LEFT,-1,pixels).x
 	var fit := minf(1.0,width/maxf(text_width,1.0))
-	var left := x + (width - text_width*fit)*0.5 if align == HORIZONTAL_ALIGNMENT_CENTER else x
+	var left := x
+	if align == HORIZONTAL_ALIGNMENT_CENTER:
+		left += (width - text_width*fit)*0.5
+	elif align == HORIZONTAL_ALIGNMENT_RIGHT:
+		left += width - text_width*fit
 	var baseline := (face.get_ascent(pixels)-face.get_descent(pixels))*0.5
 	draw_set_transform_matrix(painting * Transform2D(0,Vector2(roundf(left),roundf(y+baseline))).scaled_local(Vector2(fit,1)))
 	draw_string(face,Vector2(0,1),value,HORIZONTAL_ALIGNMENT_LEFT,-1,pixels,Color("fff9dd88") if color == BROWN else Color("160e0cb0"))
@@ -228,8 +250,8 @@ func _draw():
 			if game.hp[0] != game.hp[1]:
 				var loser: String = "Вы" if game.hp[0] == 0 else game.opponent.name
 				summary = loser + "    -1 честь"
-			if game.loot_pending and not game.finished():
-				summary += "    •    +1 золота к подготовке"
+			if not game.finished():
+				summary += "    •    " + bonus_line()
 			var caption: String = game.result
 			if game.finished():
 				caption = "Честь исчерпана" if game.honor <= 0 else "Все соперники побеждены"
@@ -265,8 +287,8 @@ func status():
 		label("%d / %d" % [game.hp[side],maximum],left+156,28,224,20)
 		label("Честь  %d" % (game.honor if side == 0 else opponent.honor),left+405,28,150,21,GOLD)
 	var state := "Волна %d" % game.wave
-	if game.phase != Phase.PREPARE and Rules.attrition(game.wave) > 0:
-		state += "   •   -%d ОЗ" % Rules.attrition(game.wave)
+	if game.phase != Phase.PREPARE and game.reinforcement_count() > 0:
+		state += "   •   Чемпионы +%d" % game.reinforcement_count()
 	label("Раунд %d   •   %s" % [game.round_no,state],574,28,452,24,GOLD,true)
 
 func art(index: int, rect: Rect2):
@@ -312,11 +334,21 @@ func stats_row(values: Array, center: Vector2, pixels: int, gap: int, tint := WH
 		var pair = values[i]
 		var x := center.x - width/2.0 + gap*i
 		var digits := str(pair[1])
+		if digits.contains("–"):
+			var size := 15 if gap == 46 and values.size() == 2 else pixels
+			var block := float(gap) if values.size() > 1 else gap*1.5
+			emblem(pair[0],Vector2(x-(block-size)*0.5,center.y),size)
+			label(digits,x-block*0.5+size+1,center.y,block-size-2,size,tint,true)
+			continue
 		var shift := 0 if digits.length() == 1 else 4
 		if gap == 32 and str(values[1][1]).length() > 1 and i != 1:
 			x += (i-1)*3
 		emblem(pair[0],Vector2(x-pixels*0.38-shift,center.y),pixels)
 		label(digits,x+pixels*0.2-shift,center.y,20 if gap == 32 else gap-3,pixels,tint,true,HORIZONTAL_ALIGNMENT_LEFT)
+
+func damage_text(key: String, level: int, fire: int, number: int, armor := false) -> String:
+	var spread := Rules.damage_range(key,level,fire,number,armor)
+	return "%d–%d" % [spread.x,spread.y]
 
 func card_stats(key: String, level := 1, armor := 0, fire := 0, number := 1) -> Array:
 	var item = Rules.CARDS[key]
@@ -325,13 +357,14 @@ func card_stats(key: String, level := 1, armor := 0, fire := 0, number := 1) -> 
 			var stats = game.unit_stats(0,key,level,armor,number)
 			return [["sword",stats.damage],["heart",stats.hp],["shield",stats.armor]]
 		Kind.TOWER:
-			var damage := Rules.tower_damage(key,level,fire,number)
-			if item.has("pierce"):
-				return [["heart",damage],["shield",Rules.armor_damage(key,level,fire,number)]]
+			var damage := damage_text(key,level,fire,number)
+			if item.has("pierce") or Rules.has_upgrade(key,level,"rend"):
+				return [["heart",damage],["shield",damage_text(key,level,fire,number,true)]]
 			return [["sword",damage]]
 		Kind.FORGE: return [["sword" if key == "forge" else "heart","+%d" % level]]
 		Kind.ARROWS: return [["sword","+1"]]
 		Kind.ARMOR: return [["shield","+2"]]
+		Kind.REPAIR: return [["heart",game.GATE_HP],["shield",game.GATE_ARMOR]]
 	return []
 
 func number_text(value: float) -> String:
@@ -343,7 +376,10 @@ func progression(key: String, level: int, haste: int, fire: int, number: int) ->
 	var values := PackedStringArray()
 	var last := 1 + ceili(absf((float(card[change.stat])-change.limit)/change.step))
 	for n in range(mini(last,number),last+1):
-		values.append(number_text(game.changing_value(0,key,n,level,haste,fire)) + ("%" if change.stat == "speed" else ""))
+		if change.stat == "damage":
+			values.append(damage_text(key,level,fire,n))
+		else:
+			values.append(number_text(game.changing_value(0,key,n,level,haste,fire)) + ("%" if change.stat == "speed" else ""))
 	return values
 
 # Draw arrows as geometry so they also work with the Web fallback font.
@@ -367,13 +403,49 @@ func value_track(values: PackedStringArray, x: float, y: float, width: float, pi
 		label(values[i],x,y,widths[i]*fit,pixels,color,true)
 		x += widths[i]*fit
 
+func card_period(key: String) -> int:
+	return game.preparation_wave() if Rules.CARDS[key].get("change",{}).get("period") == "wave" else 1
+
+# Different copies on the board may be ready for different levels.
+func upgrade_levels(key: String) -> Array:
+	var levels := []
+	for building in game.boards[0].values():
+		if building.id == key and building.level < game.tower_limit() and not levels.has(building.level+1):
+			levels.append(building.level+1)
+	levels.sort()
+	return levels
+
+func perk_text(key: String, level: int, compact := false) -> String:
+	match Rules.TOWER_UPGRADES[key][level-2]:
+		"reach": return "Радиус +%d" % Rules.RANGE_GAIN if compact else "Радиус стрельбы +%d" % Rules.RANGE_GAIN
+		"tempo": return "Темп +%d%%" % Rules.RATE_PERCENT if compact else "Скорострельность +%d%%" % Rules.RATE_PERCENT
+		"rend": return "Пробитие" if compact else "По броне дополнительно +%d" % Rules.ARMOR_GAIN
+		"finish": return "Добивание" if compact else "+2 урона при 50% ОЗ и ниже"
+		"opening": return "Натиск" if compact else "+1 урона при полных ОЗ цели"
+		"blast": return "Взрыв" if compact else "Взрыв • 50% урона соседу"
+		"wide": return "Взрыв шире" if compact else "Радиус взрыва +%d" % Rules.BLAST_GAIN
+		"link": return "Цепь +%d" % Rules.CHAIN_GAIN if compact else "Длина скачка молнии +%d" % Rules.CHAIN_GAIN
+		"extra": return "+1 цель" if compact else "Целей за залп до %d (+1)" % Rules.target_count(key,level)
+	return ""
+
+func upgrade_badge(key: String, levels: Array, x: float, y: float):
+	var names := PackedStringArray()
+	for level in levels:
+		names.append(TIERS[level])
+	var caption := " / ".join(names)
+	if levels.size() == 1:
+		caption += "  " + perk_text(key,levels[0],true)
+	frame(Rect2(x+2,y+59,100,26),UPGRADE_BG,UPGRADE,5,1)
+	draw_polyline(PackedVector2Array([Vector2(x+7,y+75),Vector2(x+12,y+69),Vector2(x+17,y+75)]),UPGRADE,2.4,true)
+	label(caption,x+20,y+72,79,16,UPGRADE,true)
+
 func change_badge(key: String, x: float, y: float):
 	var item = Rules.CARDS[key]
 	var change = item.change
 	var prefix := "Бой" if change.period == "battle" else "Волна"
 	var color := Color("235037") if change.step > 0 else Color("582e22")
 	var suffix: String = {"speed":"%","rate":"/с"}.get(change.stat,"")
-	var values := PackedStringArray([prefix+" "+number_text(item[change.stat]),number_text(change.limit)+suffix])
+	var values := PackedStringArray([prefix+" "+number_text(Rules.stat_value(key,change.stat,card_period(key))),number_text(change.limit)+suffix])
 	frame(Rect2(x+4,y+60,96,24),color,BRONZE,5,1)
 	if suffix.is_empty():
 		emblem("heart" if change.stat == "hp" else "sword",Vector2(x+16,y+72),15)
@@ -381,14 +453,24 @@ func change_badge(key: String, x: float, y: float):
 	else:
 		value_track(values,x+7,y+72,90,16,PAPER)
 
-func card(key: String, bounds: Rect2, in_shop: bool, index: int, floating := false):
+func card(key: String, bounds: Rect2, in_shop: bool, index: int, floating := false, target := -1):
 	var rect := bounds.grow(-3)
 	var hovered := not dragging and (bounds.has_point(pointer) if in_shop else index == hovered_hand)
 	var chosen: bool = floating or (not dragging and not in_shop and game.selected == index)
 	if key == "":
 		frame(bounds,Color("19303589"),Color("ffedc34a"),9,1)
 		return
-	var edge := CYAN if chosen else (GOLD if hovered else Color("b9844c"))
+	var levels := []
+	var preview = null
+	if Rules.CARDS[key].kind == Kind.TOWER:
+		if target >= 0:
+			var placed = game.boards[0].get(target)
+			if placed != null and game.can_play(target,index,in_shop):
+				preview = placed
+				levels = [placed.level+1]
+		else:
+			levels = upgrade_levels(key)
+	var edge := CYAN if chosen else (GOLD if hovered else (UPGRADE if levels else Color("b9844c")))
 	frame(bounds,Color("503329"),Color("2b2221"),13,2)
 	frame(rect,PAPER,edge,11,3)
 	if chosen or hovered:
@@ -417,7 +499,15 @@ func card(key: String, bounds: Rect2, in_shop: bool, index: int, floating := fal
 	frame(Rect2(x-1,y+86,rect.size.x+2,29),Color("72503a"),Color("d5ae72"),6,2)
 	frame(Rect2(rect.end.x-30,y+3,27,24),INK,BRONZE,5,1)
 	label(TIERS[item.tier],rect.end.x-30,y+15,27,17,GOLD,true)
-	if item.has("change"):
+	if game.affiliation(key) == "Нейтральная":
+		frame(Rect2(rect.end.x-28,y+30,23,22),INK,Color("dfdfd3"),5,1)
+		label("Н",rect.end.x-28,y+41,23,16,WHITE,true)
+	if item.has("crit"):
+		frame(Rect2(x+3,y+30,68,23),CRIT_BG,CRIT_TEXT,5,1)
+		label("Крит %d%%" % item.crit,x+5,y+41,64,15,CRIT_TEXT,true)
+	if levels:
+		upgrade_badge(key,levels,x,y)
+	if item.has("change") and levels.is_empty():
 		change_badge(key,x,y)
 	elif key == "looters":
 		frame(Rect2(x+4,y+60,56,24),INK,BRONZE,5,1)
@@ -427,52 +517,137 @@ func card(key: String, bounds: Rect2, in_shop: bool, index: int, floating := fal
 		frame(Rect2(x+4,y+56,37,26),INK,BRONZE)
 		label("×%d" % item.count,x+4,y+69,37,18)
 	label(item.name,x+3,y+100,rect.size.x-6,19,PAPER,true)
-	if item.kind == Kind.HASTE:
+	if preview != null:
+		var number := Rules.period(preview,game.preparation_wave())
+		var stats := card_stats(key,preview.level+1,0,preview.fire,number)
+		frame(Rect2(x+3,y+117,98,27),UPGRADE_BG,UPGRADE,5,1)
+		stats_row(stats,rect.get_center()+Vector2(0,55),18,46,UPGRADE)
+	elif levels and item.has("change"):
+		var color := Color("235037") if item.change.step > 0 else Color("582e22")
+		frame(Rect2(x+3,y+118,98,24),color,BRONZE,5,1)
+		stats_row(card_stats(key,1,0,0,card_period(key)),rect.get_center()+Vector2(0,55),18,46,PAPER)
+	elif item.kind == Kind.HASTE:
 		label("Темп +50%",x,y+129,rect.size.x,18,BROWN,true)
 	else:
-		stats_row(card_stats(key),rect.get_center()+Vector2(0,55),18,32 if item.kind == Kind.BARRACKS else 46,BROWN)
+		stats_row(card_stats(key,1,0,0,card_period(key)),rect.get_center()+Vector2(0,55),18,32 if item.kind == Kind.BARRACKS else 46,BROWN)
 	if in_shop:
 		frame(Rect2(x+3,y+3,40,24),INK,BRONZE,5,1)
 		art(7, Rect2(x+5,y+6,18,18))
 		label(str(item.price),x+21,y+15,21,19,GOLD if affordable else Color("ff9387"))
 
-func tooltip(key: String, point: Vector2, armor := 0, level := 1, haste := 0, fire := 0, docked := false, number := 1):
-	var width := 245 if docked else 396
+func bonus_line() -> String:
+	return "Золото +%d   •   Убийств %d" % [game.pending_bonus(),game.kills.get(0,0)]
+
+func tower_detail(key: String, level: int) -> String:
+	var count := Rules.target_count(key,level)
+	var reach := Rules.effect_radius(key,level)
+	if Rules.CARDS[key].get("mode") == "chain":
+		return "Цепь до %d целей • скачок %d" % [count,reach]
+	if reach > 0:
+		return "Взрыв • радиус %d • до %d целей • соседям 50%%" % [reach,count]
+	var priority := "Первый в колонне"
+	match Rules.CARDS[key].get("mode","front"):
+		"weak": priority = "Минимум ОЗ"
+		"strong": priority = "Максимум ОЗ"
+		"armor": priority = "Больше брони"
+	if count > 1:
+		return "%s • до %d целей • остальным 50%%" % [priority,count]
+	return priority
+
+func tower_progress(key: String, current: int, x: float, y: float, width: float):
+	var levels := [current+1] if current else upgrade_levels(key)
+	var heading := "Копия даёт +1 урона и бонус"
+	if current == game.tower_limit():
+		heading = "Максимальный уровень " + TIERS[current]
+	elif not levels.is_empty():
+		heading = "Улучшение • +1 урона и бонус"
+	draw_line(Vector2(x+12,y),Vector2(x+width-12,y),BRONZE,1)
+	label(heading,x+8,y+17,width-16,17,GOLD,true)
+	for n in range(2,game.tower_limit()+1):
+		var row := y+45+(n-2)*27
+		var ready := levels.has(n)
+		if ready:
+			frame(Rect2(x+7,row-12,width-14,25),UPGRADE_BG,UPGRADE,5,1)
+		var tint := UPGRADE if ready else (CYAN if n <= current else MUTED)
+		label(TIERS[n],x+9,row,35,17,tint,true)
+		label(perk_text(key,n),x+46,row,width-58,17,tint,ready,HORIZONTAL_ALIGNMENT_LEFT)
+
+func upgrade_preview(item: Dictionary, pos: Vector2):
+	var key: String = item.id
+	var level: int = item.level
+	var number := Rules.period(item,game.preparation_wave())
+	var before := damage_text(key,level,item.fire,number)
+	var x := clampf(pos.x+70,12,1240)
+	var y := clampf(pos.y-52,176,595)
+	frame(Rect2(x,y,346,103),INK,UPGRADE,10,2)
+	label("%s    %s → %s" % [Rules.CARDS[key].name,TIERS[level],TIERS[level+1]],x+8,y+21,330,21,GOLD,true)
+	var after := damage_text(key,level+1,item.fire,number)
+	var damage := "Урон   %s → %s" % [before,after]
+	var pierce := damage_text(key,level+1,item.fire,number,true)
+	if pierce != after:
+		damage += "    •    По броне   %s → %s" % [damage_text(key,level,item.fire,number,true),pierce]
+	label(damage,x+10,y+50,326,19,WHITE)
+	frame(Rect2(x+9,y+65,328,30),UPGRADE_BG,UPGRADE,6,1)
+	label(perk_text(key,level+1),x+14,y+80,318,19,UPGRADE,true)
+
+func tooltip(key: String, point: Vector2, armor := 0, level := 1, haste := 0, fire := 0, docked := false, number := 1, placed := false):
+	var width := (310 if Rules.CARDS[key].kind == Kind.TOWER else 245) if docked else 396
 	var x := 12.0 if docked else clampf(point.x - 198, 6, 1198)
 	var item = Rules.CARDS[key]
+	var trait_text: String = game.trait_description(key)
 	var extra := 58 if item.has("change") or key == "looters" else 0
-	var y := 735.0-extra if docked else clampf(point.y-162-(extra if point.y>400 else 0),8,741-extra)
-	frame(Rect2(x,y,width,148+extra),INK,GOLD)
+	var trait_h := 26 if not trait_text.is_empty() else 0
+	if item.kind == Kind.BARRACKS:
+		trait_h += 26
+	if item.kind == Kind.TOWER:
+		trait_h = 40 + (game.tower_limit()-1)*27 + (28 if item.has("crit") else 0)
+	var y := 735.0-extra-trait_h if docked else clampf(point.y-162-(extra+trait_h if point.y>400 else 0),8,741-extra-trait_h)
+	frame(Rect2(x,y,width,148+extra+trait_h),INK,GOLD)
+	if item.kind == Kind.TOWER:
+		var top := y+144+extra
+		if item.has("crit"):
+			frame(Rect2(x+8,top,width-16,24),CRIT_BG,CRIT_TEXT,5,1)
+			label("Крит %d%% • двойной урон" % item.crit,x+12,top+12,width-24,17,CRIT_TEXT,true)
+			top += 28
+		tower_progress(key,level if placed else 0,x,top,width)
+	elif item.kind == Kind.BARRACKS:
+		var bounty: int = game.unit_stats(0,key,level,armor,number).bounty
+		if trait_text:
+			label(trait_text,x+8,y+154+extra,width-16,17,CYAN,true)
+		label("Врагу за каждого бойца  +%d зол." % bounty,x+8,y+128+extra+trait_h,width-16,17,GOLD,true)
 	if extra:
 		draw_line(Vector2(x+12,y+145),Vector2(x+width-12,y+145),BRONZE,1)
 		if key == "looters":
-			label("Урон замку даёт 1 золотой",x+8,y+161,width-16,17,GOLD,true)
+			label("Ещё +1 к награде за удар по замку",x+8,y+161,width-16,17,GOLD,true)
 			label("Раз за бой • к новой подготовке",x+8,y+186,width-16,17,WHITE)
 		else:
 			var values := progression(key,level,haste,fire,number)
 			var period := "по боям" if item.change.period == "battle" else "по волнам"
 			var heading: String = STAT_LABELS[item.change.stat]+" "+period
 			if number > 1:
-				heading = "%s  •  бой %d" % [STAT_LABELS[item.change.stat],number]
+				heading = "%s  •  %s %d" % [STAT_LABELS[item.change.stat],"бой" if item.change.period == "battle" else "волна",number]
 			label(heading,x+8,y+161,width-16,17,GOLD,true)
 			if values.size() == 1:
 				label(values[0]+"  •  предел",x+8,y+186,width-16,20,WHITE,true)
 			else:
 				value_track(values,x+8,y+186,width-16,20,WHITE)
-	label("%s   •   %s" % [item.name,item.race],x,y+24,width,24,GOLD,true)
+	label("%s   •   %s" % [item.name,game.affiliation(key)],x,y+24,width,24,GOLD,true)
 	var line := ""
 	var detail := ""
 	match item.kind:
 		Kind.BARRACKS:
 			line = "%s  × %d за волну" % [item.unit,item.count]
 		Kind.TOWER:
-			line = "Радиус %d   •   %.2f выстр./с" % [item.radius,Rules.rate(key,haste,number)]
-			detail = "Урон по здоровью и броне" if item.has("pierce") else "Урон по обеим шкалам"
+			line = "Радиус %d   •   %s выстр./с" % [Rules.tower_radius(key,level),number_text(Rules.rate(key,haste,number,level))]
+			detail = tower_detail(key,level)
 			if fire or haste:
-				detail = "Поджог" if fire else "Беглый огонь"
+				line += " • " + ("Поджог" if fire else "Беглый огонь")
 		Kind.FORGE:
 			line = "Всем вашим бойцам"
 			detail = "Бонус растёт с уровнем здания"
+		Kind.REPAIR:
+			line = "Полностью восстановит ворота и броню"
+			detail = "Примените к воротам или пролому"
 		Kind.ARMOR:
 			line = "Каждому бойцу одной казармы"
 			detail = "Броня поглощает урон первой"
@@ -494,7 +669,7 @@ func tooltip(key: String, point: Vector2, armor := 0, level := 1, haste := 0, fi
 		label(detail,x+5,y+125,width-10,18,MUTED)
 
 func range_ring(slot: int, radius: float):
-	var center := Rules.slot_position(0,slot)
+	var center: Vector3 = field.slot_center(0,slot)
 	var ring := PackedVector2Array()
 	for i in 65:
 		var angle := TAU * i / 64
@@ -524,18 +699,15 @@ func castle_controls():
 		frame(Rect2(1182,562,394,119),INK,GOLD)
 		label("Замок " + TIERS[level+1] + "   •   Карты " + TIERS[level+1],1182,586,394,20,GOLD,true)
 		label("+%d ОЗ сейчас   •   %d золота со след. хода" % [level+1,game.income()+1],1182,620,394,17)
-		label("За каждый ход цена снижается на 1",1182,650,394,16,MUTED)
-
-func coins(amount: float) -> String:
-	return String.num(amount,1).trim_suffix(".0").replace(".",",")
+		label("Скидка за ход %d   •   Минимальная цена %d" % [Rules.UPGRADE_DISCOUNT,Rules.MIN_UPGRADE_PRICE],1182,650,394,16,MUTED)
 
 func sale_panel():
 	var item = game.boards[0][inspected]
-	var value: float = game.sale_value(inspected)
+	var value: int = game.sale_value(inspected)
 	frame(Rect2(607,305,386,120),INK,GOLD)
 	label("%s   •   Ур. %d" % [Rules.CARDS[item.id].name,item.level],607,333,386,21,WHITE,true)
 	if value > 0:
-		button(Rect2(632,360,267,46),"Продать за %s" % coins(value),"sell",inspected)
+		button(Rect2(632,360,267,46),"Продать за %d" % value,"sell",inspected)
 	else:
 		label("Казна заполнена",632,383,267,19,MUTED)
 	button(Rect2(916,360,52,46),"×","inspect",inspected)
@@ -571,7 +743,7 @@ func hand_at(point: Vector2) -> int:
 			return hand_offset+i
 	return -1
 
-func draw_hand():
+func draw_hand(upgrade_slot := -1):
 	var count := hand_count()
 	if count == 0:
 		frame(Rect2(562,808,476,54),Color("1c3438df"),Color("ffe6b264"),12,1)
@@ -589,7 +761,7 @@ func draw_hand():
 			continue
 		painting = hand_pose(i,count,lifts.get(idx,0.0))
 		draw_set_transform_matrix(painting)
-		card(game.hand[idx],HAND_RECT,false,idx)
+		card(game.hand[idx],HAND_RECT,false,idx,false,upgrade_slot if idx == game.selected and not dragging else -1)
 	painting = Transform2D.IDENTITY
 	draw_set_transform_matrix(painting)
 	if hand_offset > 0:
@@ -602,7 +774,7 @@ func market() -> int:
 	draw_line(Vector2(516,18),Vector2(516,152),Color("e0c2947f"),2)
 	label("Магазин",353,34,155,25,GOLD,true)
 	art(7,Rect2(384,60,32,32))
-	label(coins(game.gold),419,76,56,26,WHITE,true)
+	label(str(game.gold),419,76,56,26,WHITE,true)
 	var rect := Rect2(356,106,148,44)
 	var active: bool = game.gold >= Rules.REFRESH_PRICE
 	frame(rect,Color("66432c") if rect.has_point(pointer) and active else INK,GOLD if active else BRONZE,8)
@@ -648,7 +820,7 @@ func draw_drag(target: int):
 	var valid: bool = target >= 0 and game.can_play(target,pressed_index,from_shop)
 	var color := CYAN if valid else (Color("ff9874") if target >= 0 else GOLD)
 	var tip := pointer
-	if target >= 0:
+	if target >= 0 and target < Rules.SLOT_COUNT:
 		tip = field.slot_point(0,target)-Vector2(0,4)
 		brackets(Rect2(tip-Vector2(32,24),Vector2(64,48)),color,15,4)
 	if pointer.y > 175:
@@ -658,7 +830,7 @@ func draw_drag(target: int):
 		draw_circle(tip,4,color)
 	painting = Transform2D(0,center)
 	draw_set_transform_matrix(painting)
-	card(drag_key(),HAND_RECT,from_shop,pressed_index,true)
+	card(drag_key(),HAND_RECT,from_shop,pressed_index,true,target)
 	painting = Transform2D.IDENTITY
 	draw_set_transform_matrix(painting)
 
@@ -666,33 +838,38 @@ func preparation():
 	var hover_key := ""
 	var hover_at := Vector2.ZERO
 	var hover_item = null
+	var upgrade_slot := -1
 	var tip := "Купите или перетащите карту"
-	var target := -1
+	var target := drop_target() if dragging else -1
 	var active_key: String = drag_key() if dragging else (game.hand[game.selected] if game.selected >= 0 else "")
 	if active_key != "":
 		var kind = Rules.CARDS[active_key].kind
 		match kind:
 			Kind.ARROWS, Kind.HASTE: tip = "Выберите башню без усиления"
 			Kind.ARMOR: tip = "Выберите казарму справа"
-			Kind.TOWER: tip = "Слева • Максимум II уровень"
+			Kind.REPAIR: tip = "Укажите свои ворота" if game.can_repair(game.GATE_SLOT) else "Ворота уже целы"
+			Kind.TOWER: tip = "Слева • Макс. уровень "+TIERS[game.tower_limit()]
 			Kind.BARRACKS: tip = "Справа • До уровня III"
 			_: tip = "Справа • Здание или улучшение"
-	elif game.gold < 2:
+	elif game.gold < 1:
 		tip = "Выберите карту или бой"
 	if inspected >= 0 and Rules.defense(inspected):
-		range_ring(inspected,Rules.CARDS[game.boards[0][inspected].id].radius)
+		var tower = game.boards[0][inspected]
+		range_ring(inspected,Rules.tower_radius(tower.id,tower.level))
 	for slot in Rules.SLOT_COUNT:
 		var pos: Vector2 = field.slot_point(0,slot)
 		var rect := slot_rect(slot)
 		var valid: bool = game.can_play(slot,pressed_index,from_shop) if dragging else game.can_place(slot)
 		var over := rect.has_point(pointer)
 		if dragging and over:
-			target = slot
 			tip = "Отпустите для розыгрыша" if valid else "Выберите другую ячейку"
 		var placed = game.boards[0].get(slot)
 		if over and inspected < 0 and Rules.defense(slot):
 			if placed != null:
-				range_ring(slot,Rules.CARDS[placed.id].radius)
+				var upgrade: bool = valid and active_key == placed.id
+				if upgrade:
+					upgrade_slot = slot
+				range_ring(slot,Rules.tower_radius(placed.id,placed.level+int(upgrade)))
 			elif valid:
 				range_ring(slot,Rules.CARDS[active_key].radius)
 		if placed == null:
@@ -712,7 +889,7 @@ func preparation():
 			if over and not valid and active_key != "":
 				var key = active_key
 				if key == placed.id:
-					tip = "Максимальный уровень II" if Rules.defense(slot) else "Максимальный уровень III"
+					tip = "Максимальный уровень "+TIERS[game.tower_limit()] if Rules.defense(slot) else "Максимальный уровень III"
 				elif Rules.defense(slot) and Rules.CARDS[key].kind in [Kind.ARROWS,Kind.HASTE]:
 					tip = "На башню уже наложено усиление"
 			if not valid and active_key == "":
@@ -729,29 +906,31 @@ func preparation():
 			hits.append({"rect":rect,"command":"place","index":slot})
 	var offer := market()
 	frame(Rect2(12,735,245,148),Color("1b3033ed"),BRONZE,13,1)
-	label("Раунд %d" % game.round_no,20,762,229,22,GOLD,true)
-	label("Мародёры  +1 золота" if game.loot_paid else "Подготовка",20,792,229,18,WHITE)
+	label(game.turn_title(),20,762,229,22,GOLD,true)
+	label("Награда за бой  +%d" % game.paid_bonus if game.paid_bonus else "Подготовка",20,792,229,18,WHITE)
 	draw_line(Vector2(34,814),Vector2(235,814),BRONZE,1)
 	label("В руке   %d" % game.hand.size(),20,834,229,19,GOLD,true)
 	label(tip,23,862,223,17,WHITE)
 	frame(Rect2(1379,699,210,184),Color("1b3033f2"),BRONZE,13,1)
-	draw_hand()
+	draw_hand(upgrade_slot)
 	if offer >= 0:
 		hover_key = game.shop[offer]
 		hover_at = Vector2(586+offer*120,338)
 	elif hovered_hand >= 0:
-		tooltip(game.hand[hovered_hand],Vector2.ZERO,0,1,0,0,true)
+		tooltip(game.hand[hovered_hand],Vector2.ZERO,0,1,0,0,true,card_period(game.hand[hovered_hand]))
 	castle_controls()
-	button(Rect2(1401,810,179,62),"В бой","battle")
+	button(Rect2(1401,810,179,62),game.battle_title(),"battle")
 	if dragging:
 		draw_drag(target)
 	elif inspected >= 0:
 		sale_panel()
-	elif hover_key != "":
+	elif hover_key != "" and upgrade_slot < 0:
 		if hover_item != null:
-			tooltip(hover_key,hover_at,hover_item.armor,hover_item.level,hover_item.haste,hover_item.fire,false,Rules.period(hover_item,1))
+			tooltip(hover_key,hover_at,hover_item.armor,hover_item.level,hover_item.haste,hover_item.fire,false,Rules.period(hover_item,game.preparation_wave()),true)
 		else:
-			tooltip(hover_key,hover_at)
+			tooltip(hover_key,hover_at,0,1,0,0,false,card_period(hover_key))
+	if upgrade_slot >= 0:
+		upgrade_preview(game.boards[0][upgrade_slot],field.slot_point(0,upgrade_slot))
 
 func wave_status():
 	if shown_wave != game.wave:
@@ -772,23 +951,24 @@ func wave_status():
 				if card.change.step < 0 and Rules.stat_value(building.id,stat,number) == card.change.limit:
 					color = Color("ff9674")
 				var icon := "heart" if stat == "hp" else "sword"
-				wave_labels.append({"pos":pos,"text":number_text(value)+suffix,"icon":icon if suffix.is_empty() else "","color":color})
+				var display := damage_text(building.id,building.level,building.fire,number) if stat == "damage" else number_text(value)+suffix
+				wave_labels.append({"pos":pos,"text":display,"icon":icon if suffix.is_empty() else "","color":color})
 	for info in wave_labels:
 		var pos: Vector2 = info.pos
 		var color: Color = info.color
 		frame(Rect2(pos-Vector2(31,11),Vector2(62,22)),INK,color,5,1)
 		if not info.icon.is_empty():
-			emblem(info.icon,pos-Vector2(10,0),16)
-			label(info.text,pos.x,pos.y,22,16,color,true)
+			emblem(info.icon,pos-Vector2(18,0),16)
+			label(info.text,pos.x-9,pos.y,37,16,color,true)
 		else:
 			label(info.text,pos.x-29,pos.y,58,16,color,true)
 
 func combat():
 	wave_status()
-	if game.loot_pending and game.phase == Phase.BATTLE:
+	if game.phase == Phase.BATTLE:
 		frame(Rect2(12,66,252,35),INK,BRONZE)
 		art(7,Rect2(21,72,23,23))
-		label("+1 к следующей подготовке",48,83,208,17,GOLD,true)
+		label(bonus_line(),48,83,208,17,GOLD,true)
 	for i in field.units.size():
 		var actor = field.units[i]
 		var unit = game.troops[i]
@@ -804,4 +984,11 @@ func combat():
 			draw_rect(Rect2(pos+Vector2(2,1),Vector2(26.0*unit.armor/unit.max_armor,3)),Color("69c9ff"))
 	for fx in effects:
 		var t: float = fx.age / fx.life
-		label("-%d" % fx.damage,fx.pos.x-55,fx.pos.y-t*42,110,36,Color("ffb77c"))
+		if fx.has("critical"):
+			if fx.age >= 0:
+				critical_label(fx.pos,fx.age)
+		elif fx.has("bounty"):
+			if fx.age >= 0:
+				label("+%d зол." % fx.bounty,fx.pos.x-55,fx.pos.y-30-t*50,110,21,GOLD,true)
+		else:
+			label("-%d" % fx.damage,fx.pos.x-55,fx.pos.y-t*42,110,36,Color("ffb77c"))

@@ -40,12 +40,12 @@ func render():
 	var models := Models.new()
 	var floor_node := Node3D.new()
 	view.add_child(floor_node)
-	models.block(floor_node,0,-3,0,1400,5,2000,Color("bca882"))
+	models.block(floor_node,0,-3,0,1400,5,2500,Color("bca882"))
 	for key in Match.CARDS:
 		var idx: int = Match.CARDS[key].art
 		var model := models.landmark(key,0)
 		var box := model.get_aabb()
-		model.rotation.y = -0.56 if key not in ["steel","fire","haste"] else -0.18
+		model.rotation.y = -0.56 if key not in ["steel","fire","haste","repair"] else -0.18
 		model.scale *= 0.94 if key in ["brazier","breakers"] else 1.04
 		model.position.x = (idx%4-1.5)*160 + 3
 		model.position.z = ((idx/4-(rows-1)*0.5)*120 - 4 + box.get_center().y * model.scale.y * cos(ANGLE)) / sin(ANGLE)

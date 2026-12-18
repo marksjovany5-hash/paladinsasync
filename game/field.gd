@@ -1,5 +1,6 @@
 extends Node3D
 
+const SpriteLayout = preload("res://game/sprite_layout.gd")
 const Models = preload("res://game/models.gd")
 const Valley = preload("res://game/valley.gd")
 const Rules = preload("res://game/match.gd")
@@ -14,6 +15,9 @@ var pieces := Node3D.new()
 var projectiles := AttackFX.new()
 var units := []
 var wave := -1
+
+func slot_center(side: int, slot: int) -> Vector3:
+	return Rules.slot_position(side,slot)
 
 func slot_point(side: int, slot: int) -> Vector2:
 	return camera.unproject_position(Rules.slot_position(side,slot))
@@ -86,7 +90,8 @@ func shoot(event, game):
 	var fx: String = {"volcano":"brazier","crystal":"arcane","scatter":"repeater","kiln":"totem"}.get(tower.id,tower.id)
 	var height := 75 if fx in ["arcane","storm","brazier","repeater","totem"] else 60
 	var start := Rules.slot_position(event.side,event.slot) + Vector3.UP * height
-	projectiles.launch(fx,start,event.end,event.flight,tower.fire > 0)
+	if not event.has("splash"):
+		projectiles.launch(fx,event.get("origin",start),event.end,event.flight,tower.fire > 0,event.get("blast_radius",0))
 
 func animate(game):
 	if wave != game.wave:
@@ -104,9 +109,13 @@ func animate(game):
 		actor.visible = age >= 0 and (unit.hp > 0 or (game.phase == Rules.Phase.BATTLE and game.time < unit.vanish)) and not unit.arrived
 		if not actor.visible:
 			continue
-		var t: float = age / unit.travel
+		var t: float = (minf(game.time,unit.get("death_at",game.time))-unit.start) / unit.travel
 		var position_3d := Rules.path(unit.side, t)
 		var direction := Rules.path(unit.side, t + 0.001) - position_3d
-		actor.position = position_3d
-		actor.march(t * Rules.TRAVEL)
-		actor.rotation.y = atan2(direction.x, direction.z)
+		actor.position = position_3d + Vector3.UP*2
+		if unit.hp <= 0 and game.time >= unit.death_at:
+			actor.pose(SpriteLayout.FALL,(game.time-unit.death_at)/0.58,direction.x<0)
+		elif unit.travel-age < 0.32:
+			actor.pose(SpriteLayout.ATTACK,(age-unit.travel+0.32)/0.8,direction.x<0)
+		else:
+			actor.pose(SpriteLayout.RUN,fposmod(age*2.6,1),direction.x<0)

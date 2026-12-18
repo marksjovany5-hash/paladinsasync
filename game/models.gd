@@ -8,7 +8,7 @@ const DARK := Color("402f34")
 const BRASS := Color("e7af58")
 const LIGHT := Color("ffb441")
 const IVORY := Color("e4d2ad")
-const BANNERS := [Color("308ac1"), Color("c65438")]
+const BANNERS := [Color("308ac1"), Color("c65438"),Color("a469e0"),Color("e6a031"),Color("30baa4"),Color("e05e94"),Color("95b440"),Color("7174dd")]
 const WHEAT := Color("ebb452")
 const TILE := Color("31576b")
 const PLASTER := Color("f1deb5")
@@ -56,11 +56,13 @@ func combine(root: Node3D, pivot := Vector3.ZERO) -> ArrayMesh:
 
 
 func landmark(key: String, side: int, level := 1) -> MeshInstance3D:
-	var tag := [key,side,level]
+	var build := keep.bind(side,level) if key == "keep" else structure.bind(key,side)
+	return cached_model([key,side,level],build)
+
+func cached_model(tag: Array, build: Callable) -> MeshInstance3D:
 	if not catalog.has(tag):
-		var source := keep(side,level) if key == "keep" else structure(key,side)
-		var solid := combine(source)
-		var border := solid.create_outline(1.05)
+		var solid := combine(build.call())
+		var border := solid.create_outline(1.42)
 		catalog[tag] = [solid,border]
 	var node := MeshInstance3D.new()
 	node.mesh = catalog[tag][0]
@@ -135,7 +137,7 @@ func roof(n: Node3D, y: float, w: float, depth: float, color: Color, cx := 0.0, 
 func keep(side: int, level := 1) -> Node3D:
 	var n := Node3D.new()
 	var cloth: Color = BANNERS[side]
-	var tiles := TILE if side == 0 else Color("844038")
+	var tiles := TILE if side == 0 else cloth.darkened(0.32)
 	block(n,0,3,0,151,7,104,SLATE)
 	block(n,0,19,0,141,28,94,STONE)
 	block(n,0,32,0,143,6,96,IVORY)
@@ -332,9 +334,83 @@ func upgrade_symbol(n: Node3D, key: String, cloth: Color):
 			child.position = (child.position-Vector3.UP*38).rotated(Vector3.BACK,-0.61)+Vector3.UP*38
 			child.rotate_z(-0.61)
 
+func skull(n: Node3D, y: float, z: float):
+	block(n,0,y,z,24,18,15,IVORY)
+	block(n,0,y-10,z+1,15,6,11,STONE)
+	for s in [-1,1]:
+		block(n,s*6,y,z+8,8,8,3,DARK).rotation.z = s*0.24
+		block(n,s*6,y,z+10,4,3,2,Color("70ffc5"))
+		block(n,s*3,y-10,z+7,2,5,2,DARK)
+
+func necropolis(n: Node3D, key: String, cloth: Color):
+	var purple := Color("70418a")
+	var soul := Color("6dffc7")
+	round_part(n,0,4,0,62,9,SLATE,1,8)
+	if key in ["grave","shroud","lich"]:
+		round_part(n,0,30,0,47,45,Color("483958"),0.75,6)
+		for i in 6:
+			var a := i*TAU/6
+			round_part(n,22*cos(a),36,22*sin(a),8,64,STONE,0.25,5)
+		round_part(n,0,54,0,42,6,cloth)
+		round_part(n,0,59,0,46,5,BRASS)
+		if key == "shroud":
+			round_part(n,0,77,0,27,42,purple,0.1,4)
+			block(n,0,72,12,6,24,4,soul)
+		else:
+			skull(n,73,5)
+			for s in [-1,1]:
+				round_part(n,s*15,75,0,11,32,IVORY,0,5).rotation.z = -s*0.5
+			if key == "lich":
+				for j in [-1,0,1]:
+					round_part(n,j*8,88,6,8,22,BRASS,0,5)
+		return
+	block(n,0,22,0,52,34,44,SLATE)
+	roof(n,49,61,54,purple if key != "ghouls" else Color("486f60"))
+	block(n,0,17,23,21,29,6,DARK)
+	for j in range(-2,3):
+		block(n,4*j,17,27,2,26,3,soul if j==0 else TIMBER)
+	for s in [-1,1]:
+		block(n,s*22,24,21,8,42,8,STONE)
+		block(n,s*22,30,26,7,15,3,cloth)
+		round_part(n,s*22,48,21,10,15,soul,0,5)
+		if key in ["wights","reaper"]:
+			round_part(n,s*21,61,-4,11,45,IVORY,0).rotation.z = -s*0.44
+	if key == "ghouls":
+		for i in [-1,0,1]:
+			block(n,i*8,50,24,6,23,4,IVORY).rotation.z = 0.4
+	else:
+		skull(n,49,23)
+	if key == "reaper":
+		block(n,0,74,0,9,26,5,BRASS)
+		block(n,0,78,0,34,6,6,BRASS)
+
+func repair_symbol(n: Node3D):
+	for i in range(-3,4):
+		block(n,i*8,27,0,7.6,52,12,WOOD if i%2 else TIMBER)
+	for h in [10,43]:
+		block(n,0,h,7,59,6,4,BRASS)
+	for s in [-1,1]:
+		block(n,35*s,29,0,15,58,25,STONE)
+		block(n,35*s,58,0,19,7,29,SLATE)
+		for x in [-5,5]:
+			block(n,35*s+x,65,0,7,9,20,IVORY)
+	block(n,0,55,0,60,8,20,IVORY)
+	# Gold-edged carpenter's hammer in front of the doors.
+	block(n,-1,32,25,8,68,8,WOOD).rotation.z = -0.65
+	block(n,14,52,25,44,17,17,SLATE).rotation.z = -0.65
+	for s in [-1,1]:
+		block(n,14+s*15,52-s*11,25,7,20,20,BRASS).rotation.z = -0.65
+	block(n,-16,13,25,11,9,11,BRASS).rotation.z = -0.65
+
 func structure(key: String, side: int) -> Node3D:
 	var n := Node3D.new()
 	var cloth: Color = BANNERS[side]
+	if key == "repair":
+		repair_symbol(n)
+		return n
+	if key in ["grave","shroud","lich","bones","ghouls","wights","reaper"]:
+		necropolis(n,key,cloth)
+		return n
 	if key in ["fire","steel","haste"]:
 		upgrade_symbol(n,key,cloth)
 		return n
