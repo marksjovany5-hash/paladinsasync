@@ -35,7 +35,7 @@ func soldier(key: String, side: int, level := 1) -> Marcher:
 		var arms := Node3D.new()
 		var leg := Node3D.new()
 		var cloth: Color = CLOTH[side]
-		var orc := key in ["axes","band","berserk","brute","breakers"]
+		var orc := key in ["axes","band","berserk","brute","breakers","looters","giants"]
 		if orc:
 			greenskin(body,arms,key,cloth)
 		else:
@@ -70,8 +70,8 @@ func soldier(key: String, side: int, level := 1) -> Marcher:
 		foot.position.x = -4 if i in [0,3] else 4
 		if actor.mounted:
 			foot.position.z = -10 if i < 2 else 9
-	actor.scale *= {"runners":0.92,"breakers":1.09,"band":0.88,"brute":1.22,"champion":1.1,"knights":0.96}.get(key,1.0)
-	actor.bar_height = {"brute":67,"knights":65,"pikes":60,"champion":63,"band":44}.get(key,54)
+	actor.scale *= {"giants":1.25,"looters":0.93,"recruits":0.9,"guards":1.05,"runners":0.92,"breakers":1.09,"band":0.88,"brute":1.22,"champion":1.1,"knights":0.96}.get(key,1.0)
+	actor.bar_height = {"giants":70,"brute":67,"knights":65,"pikes":60,"champion":63,"band":44}.get(key,54)
 	actor.scale *= 1.0 + (level-1)*0.045
 	actor.bar_height += (level-1)*4
 	return actor
@@ -137,6 +137,26 @@ func guard(n: Node3D, arms: Node3D, key: String, cloth: Color):
 	round_part(n,0,32,1,15,7,plate,0.55)
 	block(n,0,27,7,10,3,2,DARK)
 	block(n,0,26,8,2,6,2,trim)
+	if key == "mercs":
+		round_part(n,0,32,1,20,6,LEATHER,0.6)
+		for s in [-1,1]:
+			block(arms,s*12,17,7,11,3,5,GOLD)
+			block(arms,s*14,26,9,5,19,3,EDGE).rotation.z = -s*0.28
+		return
+	if key == "guards":
+		block(n,0,37,1,6,9,15,GOLD)
+		block(arms,-10,18,11,19,28,5,GOLD)
+		block(arms,-10,18,14,15,24,3,cloth)
+		block(arms,-10,18,16,8,8,2,EDGE).rotation.z = PI/4
+		block(arms,11,20,9,3,39,3,WOOD)
+		round_part(arms,11,41,9,9,13,STEEL,0,4)
+		return
+	if key == "recruits":
+		round_part(n,0,33,1,20,8,Color("8ba051"),0.33)
+		round_part(arms,-11,16,11,17,4,WOOD).rotation.x = PI/2
+		round_part(arms,-11,16,14,9,4,IVORY).rotation.x = PI/2
+		block(arms,11,21,9,5,19,5,WOOD).rotation.x = 0.4
+		return
 	if key == "runners":
 		round_part(n,0,33,1,15,7,Color("358679"),0.52)
 		for s in [-1,1]:
@@ -201,7 +221,20 @@ func greenskin(n: Node3D, arms: Node3D, key: String, cloth: Color):
 		if brute or berserk:
 			for z in [-4,3]:
 				round_part(n,s*12,26,z,5,11,IVORY,0).rotation.z = -s*0.52
-	if key == "breakers":
+	if key == "looters":
+		round_part(n,0,32,3,18,8,Color("823847"),0.7)
+		block(n,0,26,11,14,4,4,LEATHER)
+		round_part(n,0,22,-11,22,20,Color("b4783b"),0.65)
+		round_part(n,0,33,-11,13,6,GOLD)
+		round_part(arms,-13,18,10,15,5,GOLD).rotation.x = PI/2
+		block(arms,12,20,10,5,15,4,EDGE).rotation.x = 0.6
+	elif key == "giants":
+		round_part(n,0,33,3,20,12,IRON,0.7)
+		for s in [-1,1]:
+			block(arms,s*12,19,7,15,16,16,SLATE)
+			block(arms,s*12,19,16,8,8,3,LIGHT).rotation.z = PI/4
+			round_part(n,s*10,36,3,8,16,IVORY,0.1).rotation.z = -s*0.57
+	elif key == "breakers":
 		round_part(n,0,31,4,17,7,Color("b94123"))
 		for s in [-1,1]:
 			round_part(n,s*8,36,4,6,14,IVORY,0).rotation.z = -s*0.58

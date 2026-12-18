@@ -7,7 +7,7 @@ const Rules = preload("res://game/match.gd")
 const Phase = Rules.Phase
 const Kind = Rules.Kind
 const ART = preload("res://art/town.png")
-const STAT_LABELS = {"speed":"Скорость, %","rate":"Выстрелов в секунду","attack":"Урон замку","damage":"Урон выстрела"}
+const STAT_LABELS = {"speed":"Скорость","hp":"Здоровье","rate":"Выстрелы/с","attack":"Урон замку","damage":"Урон выстрела"}
 const TIERS = ["", "I", "II", "III", "IV", "V", "VI"]
 const PAPER := Color("fff1d2")
 const BROWN := Color("493528")
@@ -227,7 +227,9 @@ func _draw():
 			var summary := "Честь без изменений"
 			if game.hp[0] != game.hp[1]:
 				var loser: String = "Вы" if game.hp[0] == 0 else game.opponent.name
-				summary = loser + "    −1 честь"
+				summary = loser + "    -1 честь"
+			if game.loot_pending and not game.finished():
+				summary += "    •    +1 золота к подготовке"
 			var caption: String = game.result
 			if game.finished():
 				caption = "Честь исчерпана" if game.honor <= 0 else "Все соперники побеждены"
@@ -264,7 +266,7 @@ func status():
 		label("Честь  %d" % (game.honor if side == 0 else opponent.honor),left+405,28,150,21,GOLD)
 	var state := "Волна %d" % game.wave
 	if game.phase != Phase.PREPARE and Rules.attrition(game.wave) > 0:
-		state += "   •   −%d ОЗ" % Rules.attrition(game.wave)
+		state += "   •   -%d ОЗ" % Rules.attrition(game.wave)
 	label("Раунд %d   •   %s" % [game.round_no,state],574,28,452,24,GOLD,true)
 
 func art(index: int, rect: Rect2):
@@ -316,16 +318,16 @@ func stats_row(values: Array, center: Vector2, pixels: int, gap: int, tint := WH
 		emblem(pair[0],Vector2(x-pixels*0.38-shift,center.y),pixels)
 		label(digits,x+pixels*0.2-shift,center.y,20 if gap == 32 else gap-3,pixels,tint,true,HORIZONTAL_ALIGNMENT_LEFT)
 
-func card_stats(key: String, level := 1, armor := 0, fire := 0) -> Array:
+func card_stats(key: String, level := 1, armor := 0, fire := 0, number := 1) -> Array:
 	var item = Rules.CARDS[key]
 	match item.kind:
 		Kind.BARRACKS:
-			var stats = game.unit_stats(0,key,level,armor)
+			var stats = game.unit_stats(0,key,level,armor,number)
 			return [["sword",stats.damage],["heart",stats.hp],["shield",stats.armor]]
 		Kind.TOWER:
-			var damage := Rules.tower_damage(key,level,fire)
+			var damage := Rules.tower_damage(key,level,fire,number)
 			if item.has("pierce"):
-				return [["heart",damage],["shield",Rules.armor_damage(key,level,fire)]]
+				return [["heart",damage],["shield",Rules.armor_damage(key,level,fire,number)]]
 			return [["sword",damage]]
 		Kind.FORGE: return [["sword" if key == "forge" else "heart","+%d" % level]]
 		Kind.ARROWS: return [["sword","+1"]]
@@ -335,29 +337,49 @@ func card_stats(key: String, level := 1, armor := 0, fire := 0) -> Array:
 func number_text(value: float) -> String:
 	return str(snappedf(value,0.01)).trim_suffix(".0").replace(".",",")
 
-func wave_track(key: String, level: int, haste: int, fire: int) -> PackedStringArray:
+func progression(key: String, level: int, haste: int, fire: int, number: int) -> PackedStringArray:
 	var card = Rules.CARDS[key]
+	var change = card.change
 	var values := PackedStringArray()
-	var last := 1 + ceili((float(card[card.decay.stat])-card.decay.floor)/card.decay.step)
-	for n in range(1,last+1):
-		values.append(number_text(game.changing_value(0,key,n,level,haste,fire)))
+	var last := 1 + ceili(absf((float(card[change.stat])-change.limit)/change.step))
+	for n in range(mini(last,number),last+1):
+		values.append(number_text(game.changing_value(0,key,n,level,haste,fire)) + ("%" if change.stat == "speed" else ""))
 	return values
 
-func decay_badge(key: String, x: float, y: float):
-	var stat = Rules.CARDS[key].decay.stat
-	var values := wave_track(key,1,0,0)
-	var text := values[0]+"→"+values[-1]
-	if stat == "speed":
-		text += "%"
-	elif stat == "rate":
-		text += "/с"
-	var w := 96 if stat == "speed" else 76
-	frame(Rect2(x+4,y+60,w,24),Color("46291ff5"),BRONZE,5,1)
-	var a := Vector2(x+16,y+72)
-	for s in [-1,1]:
-		draw_line(a+Vector2(-6,s*7),a+Vector2(6,s*7),GOLD,2,true)
-		draw_colored_polygon(PackedVector2Array([a,a+Vector2(-5,s*5),a+Vector2(5,s*5)]),GOLD)
-	label(text,x+25,y+72,w-24,16,PAPER,true)
+# Draw arrows as geometry so they also work with the Web fallback font.
+func value_track(values: PackedStringArray, x: float, y: float, width: float, pixels: int, color: Color):
+	var gap := 14.0 if pixels < 18 else 22.0
+	var widths := PackedFloat32Array()
+	var total := gap*(values.size()-1)
+	for value in values:
+		var w := title.get_string_size(value,HORIZONTAL_ALIGNMENT_LEFT,-1,pixels).x
+		widths.append(w)
+		total += w
+	var fit := minf(1.0,width/total)
+	x += (width-total*fit)*0.5
+	for i in values.size():
+		if i > 0:
+			var tip := Vector2(x+gap*fit-2,y)
+			var head := minf(5.0,gap*fit*0.36)
+			draw_line(Vector2(x+2,y),tip-Vector2(head*0.5,0),color,2,true)
+			draw_colored_polygon(PackedVector2Array([tip,tip-Vector2(head,head),tip-Vector2(head,-head)]),color)
+			x += gap*fit
+		label(values[i],x,y,widths[i]*fit,pixels,color,true)
+		x += widths[i]*fit
+
+func change_badge(key: String, x: float, y: float):
+	var item = Rules.CARDS[key]
+	var change = item.change
+	var prefix := "Бой" if change.period == "battle" else "Волна"
+	var color := Color("235037") if change.step > 0 else Color("582e22")
+	var suffix: String = {"speed":"%","rate":"/с"}.get(change.stat,"")
+	var values := PackedStringArray([prefix+" "+number_text(item[change.stat]),number_text(change.limit)+suffix])
+	frame(Rect2(x+4,y+60,96,24),color,BRONZE,5,1)
+	if suffix.is_empty():
+		emblem("heart" if change.stat == "hp" else "sword",Vector2(x+16,y+72),15)
+		value_track(values,x+27,y+72,69,16,PAPER)
+	else:
+		value_track(values,x+7,y+72,90,16,PAPER)
 
 func card(key: String, bounds: Rect2, in_shop: bool, index: int, floating := false):
 	var rect := bounds.grow(-3)
@@ -395,8 +417,12 @@ func card(key: String, bounds: Rect2, in_shop: bool, index: int, floating := fal
 	frame(Rect2(x-1,y+86,rect.size.x+2,29),Color("72503a"),Color("d5ae72"),6,2)
 	frame(Rect2(rect.end.x-30,y+3,27,24),INK,BRONZE,5,1)
 	label(TIERS[item.tier],rect.end.x-30,y+15,27,17,GOLD,true)
-	if item.has("decay"):
-		decay_badge(key,x,y)
+	if item.has("change"):
+		change_badge(key,x,y)
+	elif key == "looters":
+		frame(Rect2(x+4,y+60,56,24),INK,BRONZE,5,1)
+		art(7,Rect2(x+8,y+63,18,18))
+		label("+1",x+28,y+72,27,18,GOLD,true)
 	if item.get("count",1)>1:
 		frame(Rect2(x+4,y+56,37,26),INK,BRONZE)
 		label("×%d" % item.count,x+4,y+69,37,18)
@@ -410,18 +436,29 @@ func card(key: String, bounds: Rect2, in_shop: bool, index: int, floating := fal
 		art(7, Rect2(x+5,y+6,18,18))
 		label(str(item.price),x+21,y+15,21,19,GOLD if affordable else Color("ff9387"))
 
-func tooltip(key: String, point: Vector2, armor := 0, level := 1, haste := 0, fire := 0, docked := false):
+func tooltip(key: String, point: Vector2, armor := 0, level := 1, haste := 0, fire := 0, docked := false, number := 1):
 	var width := 245 if docked else 396
 	var x := 12.0 if docked else clampf(point.x - 198, 6, 1198)
 	var item = Rules.CARDS[key]
-	var extra := 58 if item.has("decay") else 0
+	var extra := 58 if item.has("change") or key == "looters" else 0
 	var y := 735.0-extra if docked else clampf(point.y-162-(extra if point.y>400 else 0),8,741-extra)
 	frame(Rect2(x,y,width,148+extra),INK,GOLD)
 	if extra:
-		var values := wave_track(key,level,haste,fire)
 		draw_line(Vector2(x+12,y+145),Vector2(x+width-12,y+145),BRONZE,1)
-		label(STAT_LABELS[item.decay.stat]+" по волнам",x+8,y+161,width-16,17,GOLD,true)
-		label(" → ".join(values),x+8,y+186,width-16,20,WHITE,true)
+		if key == "looters":
+			label("Урон замку даёт 1 золотой",x+8,y+161,width-16,17,GOLD,true)
+			label("Раз за бой • к новой подготовке",x+8,y+186,width-16,17,WHITE)
+		else:
+			var values := progression(key,level,haste,fire,number)
+			var period := "по боям" if item.change.period == "battle" else "по волнам"
+			var heading: String = STAT_LABELS[item.change.stat]+" "+period
+			if number > 1:
+				heading = "%s  •  бой %d" % [STAT_LABELS[item.change.stat],number]
+			label(heading,x+8,y+161,width-16,17,GOLD,true)
+			if values.size() == 1:
+				label(values[0]+"  •  предел",x+8,y+186,width-16,20,WHITE,true)
+			else:
+				value_track(values,x+8,y+186,width-16,20,WHITE)
 	label("%s   •   %s" % [item.name,item.race],x,y+24,width,24,GOLD,true)
 	var line := ""
 	var detail := ""
@@ -429,7 +466,7 @@ func tooltip(key: String, point: Vector2, armor := 0, level := 1, haste := 0, fi
 		Kind.BARRACKS:
 			line = "%s  × %d за волну" % [item.unit,item.count]
 		Kind.TOWER:
-			line = "Радиус %d   •   %.2f выстр./с" % [item.radius,Rules.rate(key,haste)]
+			line = "Радиус %d   •   %.2f выстр./с" % [item.radius,Rules.rate(key,haste,number)]
 			detail = "Урон по здоровью и броне" if item.has("pierce") else "Урон по обеим шкалам"
 			if fire or haste:
 				detail = "Поджог" if fire else "Беглый огонь"
@@ -446,7 +483,7 @@ func tooltip(key: String, point: Vector2, armor := 0, level := 1, haste := 0, fi
 			label("+50% скорострельности",x,y+61,width,23,WHITE,true)
 			line = "Для одной башни"
 			detail = "Одно усиление на башню"
-	stats_row(card_stats(key,level,armor,fire),Vector2(x+width*0.5,y+60),25,82)
+	stats_row(card_stats(key,level,armor,fire,number),Vector2(x+width*0.5,y+60),25,82)
 	label(line,x+5,y+96,width-10,20)
 	if item.kind == Kind.BARRACKS and level == Rules.MAX_BARRACKS:
 		label("Уровень III   •   Максимум",x+5,y+125,width-10,18,GOLD)
@@ -693,7 +730,7 @@ func preparation():
 	var offer := market()
 	frame(Rect2(12,735,245,148),Color("1b3033ed"),BRONZE,13,1)
 	label("Раунд %d" % game.round_no,20,762,229,22,GOLD,true)
-	label("Подготовка",20,792,229,18,WHITE)
+	label("Мародёры  +1 золота" if game.loot_paid else "Подготовка",20,792,229,18,WHITE)
 	draw_line(Vector2(34,814),Vector2(235,814),BRONZE,1)
 	label("В руке   %d" % game.hand.size(),20,834,229,19,GOLD,true)
 	label(tip,23,862,223,17,WHITE)
@@ -712,7 +749,7 @@ func preparation():
 		sale_panel()
 	elif hover_key != "":
 		if hover_item != null:
-			tooltip(hover_key,hover_at,hover_item.armor,hover_item.level,hover_item.haste,hover_item.fire)
+			tooltip(hover_key,hover_at,hover_item.armor,hover_item.level,hover_item.haste,hover_item.fire,false,Rules.period(hover_item,1))
 		else:
 			tooltip(hover_key,hover_at)
 
@@ -724,25 +761,34 @@ func wave_status():
 			for slot in game.boards[side]:
 				var building = game.boards[side][slot]
 				var card = Rules.CARDS[building.id]
-				if not card.has("decay"):
+				if not card.has("change"):
 					continue
-				var value: float = game.changing_value(side,building.id,game.wave,building.level,building.haste,building.fire)
-				var suffix: String = {"speed":"%","rate":"/с"}.get(card.decay.stat,"")
+				var number := Rules.period(building,game.wave)
+				var stat: String = card.change.stat
+				var value: float = game.changing_value(side,building.id,number,building.level,building.haste,building.fire)
+				var suffix: String = {"speed":"%","rate":"/с"}.get(stat,"")
 				var pos: Vector2 = field.slot_point(side,slot)+Vector2(0,10)
-				var low: bool = Rules.wave_value(building.id,card.decay.stat,game.wave) == card.decay.floor
-				wave_labels.append({"pos":pos,"text":number_text(value)+suffix,"sword":suffix.is_empty(),"low":low})
+				var color := Color("98edaa") if card.change.step > 0 else GOLD
+				if card.change.step < 0 and Rules.stat_value(building.id,stat,number) == card.change.limit:
+					color = Color("ff9674")
+				var icon := "heart" if stat == "hp" else "sword"
+				wave_labels.append({"pos":pos,"text":number_text(value)+suffix,"icon":icon if suffix.is_empty() else "","color":color})
 	for info in wave_labels:
 		var pos: Vector2 = info.pos
-		var color := Color("ff9674") if info.low else GOLD
+		var color: Color = info.color
 		frame(Rect2(pos-Vector2(31,11),Vector2(62,22)),INK,color,5,1)
-		if info.sword:
-			emblem("sword",pos-Vector2(10,0),16)
+		if not info.icon.is_empty():
+			emblem(info.icon,pos-Vector2(10,0),16)
 			label(info.text,pos.x,pos.y,22,16,color,true)
 		else:
 			label(info.text,pos.x-29,pos.y,58,16,color,true)
 
 func combat():
 	wave_status()
+	if game.loot_pending and game.phase == Phase.BATTLE:
+		frame(Rect2(12,66,252,35),INK,BRONZE)
+		art(7,Rect2(21,72,23,23))
+		label("+1 к следующей подготовке",48,83,208,17,GOLD,true)
 	for i in field.units.size():
 		var actor = field.units[i]
 		var unit = game.troops[i]
@@ -758,4 +804,4 @@ func combat():
 			draw_rect(Rect2(pos+Vector2(2,1),Vector2(26.0*unit.armor/unit.max_armor,3)),Color("69c9ff"))
 	for fx in effects:
 		var t: float = fx.age / fx.life
-		label("−%d" % fx.damage,fx.pos.x-55,fx.pos.y-t*42,110,36,Color("ffb77c"))
+		label("-%d" % fx.damage,fx.pos.x-55,fx.pos.y-t*42,110,36,Color("ffb77c"))

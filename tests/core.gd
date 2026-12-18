@@ -14,12 +14,14 @@ func _initialize():
 	check_barracks_limit()
 	check_attrition()
 	check_decay()
+	check_progression()
+	check_loot()
 	check_speed()
 	check_firing()
 	check_slots()
 	check_battle()
 	check_outcomes()
-	print("OK: wave decay, speed, targeting, barracks limit and ranks, snapshots, rival tiers and slots, armor, castle HP, offers, sales, upgrades, tower limits, fire rates, range, spawn order, wave damage, honor")
+	print("OK: battle progression, loot, wave decay, speed, targeting, barracks limit and ranks, snapshots, rival tiers and slots, armor, castle HP, offers, sales, upgrades, tower limits, fire rates, range, spawn order, wave damage, honor")
 	quit()
 
 func check_shop():
@@ -43,12 +45,12 @@ func check_shop():
 	assert(store.buy(0) and store.place(10))
 	assert(store.buy(3) and store.gold == 1)
 	assert(store.refresh_shop() and store.boards[0][10].id == "watch")
-	assert(store.hand == ["swords"] and store.gold == 0)
+	assert(store.hand == ["recruits"] and store.gold == 0)
 	store.start()
 	for tick in 3300:
 		store.step(STEP)
 	store.prepare()
-	assert(store.round_no == 2 and store.hand == ["swords"] and store.boards[0].has(10))
+	assert(store.round_no == 2 and store.hand == ["recruits"] and store.boards[0].has(10))
 
 func check_castle():
 	var game := Match.new()
@@ -97,11 +99,13 @@ func check_history():
 	army[0].fire = 1
 	army[1].haste = 1
 	army[5].armor = 1
+	army[5].battles = 8
 	saved.remember(20,army,4)
 	army.clear()
 	var restored := History.new(file)
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(file))
 	var sample := restored.sample(21)
+	assert(sample.board[5].battles == 8)
 	assert(sample.castle == 4 and sample.board.size() == 20)
 	assert(sample.board[0].fire == 1 and sample.board[1].haste == 1 and sample.board[5].armor == 1)
 	assert(restored.sample(19).is_empty() and restored.sample(20).round == 20)
@@ -257,6 +261,7 @@ func check_attrition():
 func check_decay():
 	var game := Match.new()
 	game.prepare()
+	game.shop[1] = "brazier"
 	assert(game.buy(1) and game.place(1) and game.buy(4) and game.place(5))
 	assert(game.gold == 0 and game.boards[0][1].id == "brazier" and game.boards[0][5].id == "runners")
 	game.boards[0][2] = Match.building("repeater")
@@ -272,7 +277,7 @@ func check_decay():
 		assert(game.wave == i+1)
 		var heat: int = [4,3,2,1,1,1][i]
 		var rate: float = [3.0,2.5,2.0,1.5,1.0,1.0][i]
-		var speed: int = [140,120,100,80,60,60][i]
+		var speed := 140
 		var power: int = [5,4,3,2,1,1][i]
 		assert(game.shots.size() == 4 and game.troops.size() == 4)
 		for side in 2:
@@ -288,7 +293,102 @@ func check_decay():
 	game.prepare()
 	game.start()
 	assert(game.wave == 1 and game.shots[0].damage == 4 and game.troops[1].damage == 5)
-	assert(is_equal_approx(game.troops[0].travel,Match.TRAVEL/1.4))
+	assert(is_equal_approx(game.troops[0].travel,Match.TRAVEL/1.2))
+
+func check_progression():
+	const Pool = preload("res://game/pool.gd")
+	var game := Match.new()
+	game.prepare()
+	assert(game.buy(4) and game.place(5) and game.buy(1) and game.place(0))
+	var board: Dictionary = game.boards[0]
+	for slot in [1,2,3,6,7,8,9]:
+		board[slot] = Match.building({1:"crystal",2:"scatter",3:"kiln",6:"mercs",7:"recruits",8:"giants",9:"guards"}[slot])
+	board[2].haste = 1
+	board[0].fire = 1
+	board[15] = Match.building("foundry")
+	board[16] = Match.building("forge")
+	game.hand = ["runners","volcano","runners"]
+	for i in 6:
+		if i == 1:
+			assert(game.play_card(5,0,false) and game.play_card(0,0,false))
+		game.boards[1] = board.duplicate(true)
+		game.start()
+		var rank := mini(1,i)
+		var speed: int = [140,120,100,80,60,60][i]
+		for j in 4:
+			assert(game.wave == j + 1 and board[5].battles == i)
+			for side in 2:
+				var t: int = 4 * side
+				var u: int = 5 * side
+				assert(game.shots[t].damage == maxi(4-i,1)+1+rank)
+				assert(game.shots[t].pierce == game.shots[t].damage)
+				assert(game.shots[t+1].damage == mini(1+i,4))
+				assert(is_equal_approx(game.shots[t+2].interval,1.0/(maxf(3-0.5*i,1)*1.5)))
+				assert(is_equal_approx(game.shots[t+3].interval,1.0/minf(1+0.5*i,3)))
+				assert(is_equal_approx(game.troops[u].travel,Match.TRAVEL*100/speed))
+				assert(game.troops[u].hp == 3+rank)
+				assert(game.troops[u+1].damage == maxi(4-i,1)+1)
+				assert(game.troops[u+2].damage == mini(1+i,4)+1)
+				assert(game.troops[u+3].hp == maxi(18-3*i,6)+1)
+				assert(game.troops[u+4].hp == mini(4+2*i,12)+1)
+			game.next_wave()
+		game.end_battle()
+		game.prepare()
+	assert(game.sell(5) and game.play_card(5,0,false))
+	assert(board[5].battles == 0 and board[0].battles == 6)
+	var data = JSON.parse_string(JSON.stringify(Pool.pack_board("local_historical",7,{0:board[0],5:board[5]},1)))
+	assert(Pool.valid(data) and Pool.unpack_board(data).board[0].battles == 6)
+	for bad in [-1.0,0.5,7.0,"3"]:
+		data.slots[0].battles = bad
+		assert(not Pool.valid(data))
+	data.slots[0].erase("battles")
+	assert(Pool.valid(data) and Pool.unpack_board(data).board[0].battles == 0)
+
+func check_loot():
+	var opening := Match.new()
+	opening.prepare()
+	assert(opening.play_card(10,0,true) and opening.play_card(5,2,true))
+	opening.start()
+	for tick in 2400:
+		opening.step(STEP)
+	assert(opening.wave == 6 and opening.result == "Ничья" and opening.loot_pending)
+	opening.prepare()
+	assert(opening.gold == 6 and opening.honor == 10)
+	var game := Match.new()
+	game.prepare()
+	assert(game.play_card(5,2,true))
+	game.boards[0][6] = Match.building("looters")
+	game.boards[1].clear()
+	game.start()
+	for tick in 2000:
+		game.step(STEP)
+	assert(game.phase == Match.Phase.RESULT and game.wave > 1 and game.loot_pending)
+	game.prepare()
+	assert(game.gold == 6 and game.loot_paid and not game.loot_pending)
+	game.boards = [{},{5:Match.building("looters")}]
+	game.start()
+	for tick in 3000:
+		game.step(STEP)
+	game.prepare()
+	assert(game.gold == 5 and not game.loot_paid)
+	game.castle = Match.MAX_CASTLE
+	game.boards = [{5:Match.building("looters")},{0:Match.building("volcano")}]
+	game.start()
+	for tick in 340:
+		game.step(STEP)
+	assert(not game.loot_pending and game.hp[1] == game.max_hp(1))
+	game.boards[1].clear()
+	game.next_wave()
+	game.hp[1] = 1
+	game.step(6)
+	assert(game.loot_pending and game.result == "Победа")
+	game.prepare()
+	assert(game.income() == 10 and game.gold == 11 and game.sale_value(5) == 0)
+	game.boards = [{5:Match.building("axes"),6:Match.building("looters")},{}]
+	game.hp[1] = 1
+	game.start()
+	game.step(6)
+	assert(not game.loot_pending)
 
 func check_speed():
 	var game := Match.new()
@@ -306,6 +406,7 @@ func check_speed():
 				assert(event.end.is_equal_approx(point+Vector3.UP*17))
 	assert(target == 1)
 	game.boards[1].clear()
+	game.boards[0][6].battles = 4
 	game.wave = 4
 	game.next_wave()
 	for i in 375:
@@ -367,6 +468,7 @@ func check_slots():
 func check_battle():
 	var game := Match.new()
 	game.prepare()
+	game.shop[2] = "axes"
 	assert(game.buy(0) and game.place(10))
 	assert(game.buy(2) and game.place(5))
 	assert(game.gold == 0)

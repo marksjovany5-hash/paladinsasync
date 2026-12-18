@@ -51,7 +51,7 @@ static func pack_board(id: String, number: int, board: Dictionary, castle: int) 
 		if item == null:
 			slots.append(null)
 		else:
-			slots.append({"id":item.id,"level":item.level,"armor":item.armor,"haste":item.haste,"fire":item.fire})
+			slots.append({"id":item.id,"level":item.level,"battles":item.battles,"armor":item.armor,"haste":item.haste,"fire":item.fire})
 	return {"player":id,"round":number,"slots":slots,"castle":castle}
 
 static func unpack_board(data: Dictionary) -> Dictionary:
@@ -60,6 +60,7 @@ static func unpack_board(data: Dictionary) -> Dictionary:
 		var item = data.slots[i]
 		if item != null:
 			var building := Rules.building(item.id,int(item.level))
+			building.battles = int(item.get("battles",0))
 			building.armor = int(item.armor)
 			building.haste = int(item.get("haste",0))
 			building.fire = int(item.get("fire",0))
@@ -142,6 +143,9 @@ static func valid(data, legacy_local := false) -> bool:
 			return false
 		if item.armor > 0 and kind != Rules.Kind.BARRACKS:
 			return false
+		var battles = item.get("battles",0.0)
+		if not battles is float or battles < 0 or battles >= data.round or battles != int(battles):
+			return false
 		var haste = item.get("haste",0.0)
 		var fire = item.get("fire",0.0)
 		if not haste is float or not fire is float or haste not in [0.0,1.0] or fire not in [0.0,1.0]:
@@ -155,4 +159,4 @@ static func valid(data, legacy_local := false) -> bool:
 			return false
 		spent += int(haste) * Rules.CARDS.haste.price + int(fire) * Rules.CARDS.fire.price
 		spent += int(item.level) * Rules.CARDS[item.id].price + int(item.armor) * Rules.CARDS.steel.price
-	return spent <= data.round * mini(Rules.GOLD_CAP, Rules.INCOME + int(castle) - 1)
+	return spent <= data.round * mini(Rules.GOLD_CAP, Rules.INCOME + int(castle) - 1) + (data.round - 1)

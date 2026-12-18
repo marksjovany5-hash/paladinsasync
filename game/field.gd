@@ -83,9 +83,10 @@ func clear_units():
 
 func shoot(event, game):
 	var tower = game.boards[event.side][event.slot]
-	var height := 75 if tower.id in ["arcane","storm","brazier"] else 60
+	var fx: String = {"volcano":"brazier","crystal":"arcane","scatter":"repeater","kiln":"totem"}.get(tower.id,tower.id)
+	var height := 75 if fx in ["arcane","storm","brazier","repeater","totem"] else 60
 	var start := Rules.slot_position(event.side,event.slot) + Vector3.UP * height
-	projectiles.launch(tower.id,start,event.end,event.flight,tower.fire > 0)
+	projectiles.launch(fx,start,event.end,event.flight,tower.fire > 0)
 
 func animate(game):
 	if wave != game.wave:

@@ -261,7 +261,34 @@ func tower(n: Node3D, key: String, cloth: Color):
 		round_part(n,0,y,0,48,5,SLATE)
 	block(n,0,25,21,13,24,3,cloth)
 	round_part(n,0,48,0,54,12,IVORY)
-	if key == "cannon":
+	if key == "volcano":
+		round_part(n,0,65,0,57,27,DARK,0.65)
+		round_part(n,0,79,0,36,6,Color("ff5824"))
+		for i in 6:
+			var a := i*TAU/6
+			block(n,19*cos(a),67,19*sin(a),6,24,6,Color("dd4820")).rotation = Vector3(0,-a,0.32)
+			round_part(n,11*cos(a),88,11*sin(a),12,19+i*2,LIGHT,0,5)
+	elif key == "crystal":
+		round_part(n,0,56,0,53,6,BRASS)
+		for j in [-1,0,1]:
+			var h := 31 if j == 0 else 19
+			round_part(n,j*15,57+h*0.5,0,16,h,Color("35d7b5"),1,5)
+			round_part(n,j*15,64+h,0,16,14,Color("aefff1"),0,5)
+	elif key == "scatter":
+		round_part(n,0,58,0,46,9,WOOD)
+		for j in [-1,0,1]:
+			round_part(n,j*14,70,7,13,43,SLATE).rotation.x = 1.3
+			round_part(n,j*14,76,27,14,6,BRASS).rotation.x = 1.3
+			round_part(n,j*14,77,30,9,2,DARK).rotation.x = 1.3
+	elif key == "kiln":
+		round_part(n,0,63,0,43,22,TIMBER,0.9)
+		for j in [-1,1]:
+			round_part(n,j*12,80,0,19,33,SLATE)
+			round_part(n,j*12,95,0,22,6,BRASS)
+			round_part(n,j*12,98,0,15,3,Color("ff6824"))
+		for j in [-1,0,1]:
+			block(n,j*8,63,19,5,14,4,LIGHT)
+	elif key == "cannon":
 		for s in [-1,1]:
 			block(n,s*13,62,0,6,18,28,WOOD)
 		round_part(n,0,71,9,21,46,SLATE).rotation.x = 1.24
@@ -311,16 +338,44 @@ func structure(key: String, side: int) -> Node3D:
 	if key in ["fire","steel","haste"]:
 		upgrade_symbol(n,key,cloth)
 		return n
-	if key in ["watch","totem","ballista","arcane","storm","cannon","repeater","brazier"]:
+	if key in ["watch","totem","ballista","arcane","storm","cannon","repeater","brazier","volcano","scatter","kiln","crystal"]:
 		tower(n,key,cloth)
 		return n
-	var orc := key in ["axes","band","foundry","berserk","brute","breakers"]
+	var orc := key in ["axes","band","foundry","berserk","brute","breakers","giants","looters"]
 	var smith := key in ["forge","foundry"]
-	var grand := key in ["champion","knights","brute"]
+	var grand := key in ["champion","knights","brute","guards","giants"]
 	var shingles := Color("ad6543") if orc else WHEAT
 	if grand or smith:
 		shingles = Color("855039") if orc else TILE
-	if key == "runners":
+	if key == "looters":
+		shingles = Color("723947")
+		block(n,0,64,5,32,18,21,TIMBER)
+		block(n,0,74,5,33,6,22,WOOD)
+		for s in [-1,1]:
+			block(n,s*10,66,5,4,22,23,BRASS)
+		block(n,0,68,17,7,9,3,LIGHT)
+	elif key == "mercs":
+		shingles = Color("894229")
+		for s in [-1,1]:
+			block(n,0,66,12,6,43,5,IVORY).rotation.z = s*0.82
+			block(n,s*10,56,12,17,5,7,BRASS).rotation.z = s*0.82
+	elif key == "recruits":
+		shingles = Color("8ba051")
+		round_part(n,0,59,21,25,6,TIMBER).rotation.x = PI/2
+		round_part(n,0,59,25,18,4,IVORY).rotation.x = PI/2
+		round_part(n,0,59,28,9,3,Color("bf4836")).rotation.x = PI/2
+	elif key == "guards":
+		shingles = Color("3b6293")
+		block(n,0,58,23,26,29,6,BRASS)
+		block(n,0,59,27,20,22,4,cloth)
+		block(n,0,59,30,9,9,2,IVORY).rotation.z = PI/4
+	elif key == "giants":
+		shingles = Color("534966")
+		for s in [-1,1]:
+			round_part(n,s*16,60,17,18,45,IVORY,0.05).rotation.z = -s*0.4
+		block(n,0,60,22,23,18,12,SLATE)
+		block(n,0,60,29,10,10,3,LIGHT).rotation.z = PI/4
+	elif key == "runners":
 		shingles = Color("358679")
 		for s in [-1,1]:
 			for j in 3:
